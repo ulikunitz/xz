@@ -75,6 +75,8 @@ To decompress it use the following command.
 
     $ gxz -d bigfile.xz
 
+For XZ decompression, gxz uses the reader's default dictionary limit.
+
 ## Security & Vulnerabilities
 
 The security policy is documented in [SECURITY.md](SECURITY.md). 

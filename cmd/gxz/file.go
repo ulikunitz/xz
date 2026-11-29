@@ -56,7 +56,7 @@ var lzmaDictCapExps = []uint{18, 20, 21, 22, 22, 23, 23, 24, 25, 26}
 
 // formats contains the formats supported by gxz.
 var formats = map[string]*format{
-	"lzma": &format{
+	"lzma": {
 		newCompressor: func(w io.Writer, opts *options,
 		) (c io.WriteCloser, err error) {
 			lc := lzma.WriterConfig{
@@ -81,7 +81,7 @@ var formats = map[string]*format{
 			return lzma.ValidHeader(h)
 		},
 	},
-	"xz": &format{
+	"xz": {
 		newCompressor: func(w io.Writer, opts *options,
 		) (c io.WriteCloser, err error) {
 			cfg := xz.WriterConfig{
@@ -89,12 +89,9 @@ var formats = map[string]*format{
 			}
 			return cfg.NewWriter(w)
 		},
-		newDecompressor: func(r io.Reader, opts *options,
+		newDecompressor: func(r io.Reader, _ *options,
 		) (d io.Reader, err error) {
-			cfg := xz.ReaderConfig{
-				DictCap: 1 << lzmaDictCapExps[opts.preset],
-			}
-			return cfg.NewReader(r)
+			return xz.NewReader(r)
 		},
 		validHeader: func(br *bufio.Reader) bool {
 			h, err := br.Peek(xz.HeaderLen)
