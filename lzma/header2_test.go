@@ -6,7 +6,9 @@ package lzma
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
+	"os"
 	"testing"
 )
 
@@ -128,6 +130,20 @@ func TestReadChunkHeader(t *testing.T) {
 		if *g != h {
 			t.Fatalf("got %v; want %v", g, h)
 		}
+	}
+}
+
+func TestBadLcLpFile(t *testing.T) {
+	f, err := os.Open("../testdata/bad_lc_lp.lzma2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+
+	_, err = readChunkHeader(f)
+	if !errors.Is(err, errInvalidLCLP) {
+		t.Fatalf("readChunkHeader error %q; want LC(4) + LP(1) violation",
+			err)
 	}
 }
 
