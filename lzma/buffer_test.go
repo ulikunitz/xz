@@ -6,9 +6,98 @@ package lzma
 
 import (
 	"bytes"
+	"errors"
 	"io"
 	"testing"
 )
+
+func TestBufferLazyGrowth(t *testing.T) {
+	const capacity = 1 << 20
+	buf := newBuffer(capacity)
+	if buf.Cap() != capacity || buf.Available() != capacity {
+		t.Fatalf("initial capacity %d, available %d; want %d", buf.Cap(), buf.Available(), capacity)
+	}
+	if len(buf.data) >= capacity {
+		t.Fatalf("new buffer allocated %d bytes for capacity %d", len(buf.data), capacity)
+	}
+
+	first := bytes.Repeat([]byte("abcd"), 1024)
+	if _, err := buf.Write(first); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := buf.Discard(len(first) - 2); err != nil {
+		t.Fatal(err)
+	}
+	second := bytes.Repeat([]byte("xyz"), 2000)
+	if _, err := buf.Write(second); err != nil {
+		t.Fatal(err)
+	}
+	if len(buf.data) >= capacity {
+		t.Fatalf("buffer allocated %d bytes after small writes", len(buf.data))
+	}
+	want := append(append([]byte(nil), first[len(first)-2:]...), second...)
+	got := make([]byte, len(want))
+	if n, err := buf.Read(got); err != nil || n != len(got) || !bytes.Equal(got, want) {
+		t.Fatalf("Read returned %d bytes, error %v, equal %t", n, err, bytes.Equal(got, want))
+	}
+	if buf.Available() != capacity {
+		t.Fatalf("available %d; want %d", buf.Available(), capacity)
+	}
+}
+
+func TestBufferLazyGrowthLimits(t *testing.T) {
+	buf := newBuffer(5000)
+	data := bytes.Repeat([]byte{1}, 5001)
+	n, err := buf.Write(data)
+	if n != 5000 || !errors.Is(err, ErrNoSpace) {
+		t.Fatalf("Write returned %d, %v; want 5000, ErrNoSpace", n, err)
+	}
+	if err := buf.WriteByte(1); !errors.Is(err, ErrNoSpace) {
+		t.Fatalf("WriteByte returned %v; want ErrNoSpace", err)
+	}
+	buf.Reset()
+	if buf.Buffered() != 0 || buf.Available() != 5000 {
+		t.Fatalf("after Reset: buffered %d, available %d", buf.Buffered(), buf.Available())
+	}
+	if err := buf.WriteByte(2); err != nil {
+		t.Fatal(err)
+	}
+	got := make([]byte, 1)
+	if n, err := buf.Read(got); n != 1 || err != nil || got[0] != 2 {
+		t.Fatalf("Read after Reset returned %d, %v, %v", n, err, got)
+	}
+}
+
+func TestBufferLazyGrowthWriteByteAndWrap(t *testing.T) {
+	const capacity = 5000
+	buf := newBuffer(capacity)
+	for i := 0; i < capacity; i++ {
+		if err := buf.WriteByte(byte(i)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := buf.Discard(4000); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 4000; i++ {
+		if err := buf.WriteByte(byte(i)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got := make([]byte, capacity)
+	if n, err := buf.Read(got); n != capacity || err != nil {
+		t.Fatalf("Read returned %d, %v", n, err)
+	}
+	for i, b := range got {
+		want := byte(i + 4000)
+		if i >= 1000 {
+			want = byte(i - 1000)
+		}
+		if b != want {
+			t.Fatalf("byte %d = %d; want %d", i, b, want)
+		}
+	}
+}
 
 func TestBuffer_Write(t *testing.T) {
 	buf := newBuffer(10)
