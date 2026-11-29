@@ -6,6 +6,8 @@ package lzma
 
 import (
 	"bytes"
+	"errors"
+	"fmt"
 	"io"
 	"math/rand"
 	"strings"
@@ -13,6 +15,127 @@ import (
 
 	"github.com/ulikunitz/xz/internal/randtxt"
 )
+
+func TestWriter2SmallDictionaryRoundTrip(t *testing.T) {
+	tests := []struct {
+		dictCap, bufSize, size int
+		flush                  bool
+	}{
+		{4096, 4096, 8192, false},
+		{4096, 4096, 8300, false},
+		{4096, 4096, 25600, true},
+		{16384, 4096, 40000, false},
+		{32768, 4096, 36000, true},
+		{4096, maxMatchLen, 150000, true},
+	}
+	for _, tc := range tests {
+		t.Run(fmt.Sprintf("dict=%d/buf=%d/size=%d/flush=%t",
+			tc.dictCap, tc.bufSize, tc.size, tc.flush), func(t *testing.T) {
+			data := make([]byte, tc.size)
+			if _, err := rand.New(rand.NewSource(42)).Read(data); err != nil {
+				t.Fatal(err)
+			}
+			var encoded bytes.Buffer
+			w, err := (Writer2Config{DictCap: tc.dictCap, BufSize: tc.bufSize}).NewWriter2(&encoded)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if n, err := w.Write(data); err != nil || n != len(data) {
+				t.Fatalf("Write returned %d, %v; want %d, nil", n, err, len(data))
+			}
+			if tc.flush {
+				if err := w.Flush(); err != nil {
+					t.Fatalf("Flush: %v", err)
+				}
+				tail := data[:4096]
+				if n, err := w.Write(tail); err != nil || n != len(tail) {
+					t.Fatalf("Write tail returned %d, %v", n, err)
+				}
+				data = append(data, tail...)
+			}
+			if err := w.Close(); err != nil {
+				t.Fatalf("Close: %v", err)
+			}
+			if tc.dictCap == 4096 && tc.bufSize == 4096 && !tc.flush {
+				ctype, err := headerChunkType(encoded.Bytes()[0])
+				if err != nil {
+					t.Fatal(err)
+				}
+				want := cUD
+				if tc.size > 8192 {
+					want = cLRND
+				}
+				if ctype != want {
+					t.Fatalf("first chunk type %v; want %v", ctype, want)
+				}
+			}
+			r, err := (Reader2Config{DictCap: tc.dictCap}).NewReader2(&encoded)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got, err := io.ReadAll(r)
+			if err != nil {
+				t.Fatalf("ReadAll: %v", err)
+			}
+			if !bytes.Equal(got, data) {
+				t.Fatalf("decoded %d bytes; want %d matching bytes", len(got), len(data))
+			}
+		})
+	}
+}
+
+type failingWriter2 struct {
+	err error
+}
+
+func (w failingWriter2) Write([]byte) (int, error) { return 0, w.err }
+
+func TestWriter2CloseFlushError(t *testing.T) {
+	want := errors.New("underlying write failed")
+	for _, flush := range []bool{false, true} {
+		t.Run(fmt.Sprintf("flush=%t", flush), func(t *testing.T) {
+			w, err := NewWriter2(failingWriter2{err: want})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := w.Write([]byte("data")); err != nil {
+				t.Fatal(err)
+			}
+			if flush {
+				if err := w.Flush(); !errors.Is(err, want) {
+					t.Fatalf("Flush error %v; want underlying error", err)
+				}
+			}
+			if err := w.Close(); !errors.Is(err, want) {
+				t.Fatalf("Close error %v; want underlying error", err)
+			}
+		})
+	}
+}
+
+func TestWriter2WriteErrorPersists(t *testing.T) {
+	want := errors.New("underlying write failed")
+	w, err := (Writer2Config{DictCap: 4096}).NewWriter2(failingWriter2{err: want})
+	if err != nil {
+		t.Fatal(err)
+	}
+	data := make([]byte, 150000)
+	if _, err := rand.New(rand.NewSource(42)).Read(data); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.Write(data); !errors.Is(err, want) {
+		t.Fatalf("Write error %v; want underlying error", err)
+	}
+	if n, err := w.Write([]byte("more")); n != 0 || !errors.Is(err, want) {
+		t.Fatalf("subsequent Write returned %d, %v; want 0 and underlying error", n, err)
+	}
+	if err := w.Flush(); !errors.Is(err, want) {
+		t.Fatalf("Flush error %v; want underlying error", err)
+	}
+	if err := w.Close(); !errors.Is(err, want) {
+		t.Fatalf("Close error %v; want underlying error", err)
+	}
+}
 
 func TestWriter2(t *testing.T) {
 	var buf bytes.Buffer

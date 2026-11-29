@@ -6,6 +6,7 @@ package xz
 
 import (
 	"bytes"
+	"errors"
 	"io"
 	"log"
 	"math/rand"
@@ -14,6 +15,63 @@ import (
 
 	"github.com/ulikunitz/xz/internal/randtxt"
 )
+
+func TestWriterSmallDictionaryRoundTrip(t *testing.T) {
+	data := make([]byte, 40000)
+	if _, err := rand.New(rand.NewSource(42)).Read(data); err != nil {
+		t.Fatal(err)
+	}
+	var encoded bytes.Buffer
+	w, err := (WriterConfig{DictCap: 32768, BufSize: 4096}).NewWriter(&encoded)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n, err := w.Write(data); err != nil || n != len(data) {
+		t.Fatalf("Write returned %d, %v; want %d, nil", n, err, len(data))
+	}
+	if err := w.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+	r, err := NewReader(&encoded)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := io.ReadAll(r)
+	if err != nil {
+		t.Fatalf("ReadAll: %v", err)
+	}
+	if !bytes.Equal(got, data) {
+		t.Fatalf("decoded %d bytes; want %d matching bytes", len(got), len(data))
+	}
+}
+
+type switchableErrorWriter struct {
+	bytes.Buffer
+	err error
+}
+
+func (w *switchableErrorWriter) Write(p []byte) (int, error) {
+	if w.err != nil {
+		return 0, w.err
+	}
+	return w.Buffer.Write(p)
+}
+
+func TestWriterCloseFlushError(t *testing.T) {
+	dst := new(switchableErrorWriter)
+	w, err := NewWriter(dst)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.Write([]byte("data")); err != nil {
+		t.Fatal(err)
+	}
+	want := errors.New("underlying write failed")
+	dst.err = want
+	if err := w.Close(); !errors.Is(err, want) {
+		t.Fatalf("Close error %v; want underlying error", err)
+	}
+}
 
 func TestWriter(t *testing.T) {
 	const text = "The quick brown fox jumps over the lazy dog."
