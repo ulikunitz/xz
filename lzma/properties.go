@@ -56,6 +56,15 @@ func (p *Properties) verify() error {
 	if !(minLP <= p.LP && p.LP <= maxLP) {
 		return errors.New("lzma: lp out of range")
 	}
+	// The LZMA specification requires lc + lp <= 4 (liblzma enforces the
+	// same bound via LZMA_LCLP_MAX in src/liblzma/lzma/lzma_common.h).
+	// The literal probability table is sized as 0x300 << (lc+lp) in
+	// literalcodec.go, so accepting lc+lp > 4 both violates the spec and
+	// forces an oversized allocation on the decode path.
+	if p.LC+p.LP > 4 {
+		return fmt.Errorf("lzma: lc+lp=%d exceeds 4 (LZMA spec)",
+			p.LC+p.LP)
+	}
 	if !(minPB <= p.PB && p.PB <= maxPB) {
 		return errors.New("lzma: pb out of range")
 	}

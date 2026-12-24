@@ -10,7 +10,10 @@ func TestHeaderMarshalling(t *testing.T) {
 	tests := []Header{
 		{Properties: Properties{3, 0, 2}, DictSize: 8 * 1024 * 1024,
 			Size: -1},
-		{Properties: Properties{4, 3, 3}, DictSize: 4096,
+		// LC+LP must be <= 4 per the LZMA spec (enforced by
+		// Properties.verify since this test was originally written);
+		// previously this fixture used {4, 3, 3} which sums to 7.
+		{Properties: Properties{4, 0, 3}, DictSize: 4096,
 			Size: 10},
 	}
 	for _, h := range tests {
@@ -32,7 +35,9 @@ func TestValidHeader(t *testing.T) {
 	tests := []Header{
 		{Properties: Properties{3, 0, 2}, DictSize: 8 * 1024 * 1024,
 			Size: -1},
-		{Properties: Properties{4, 3, 3}, DictSize: 4096,
+		// See the note in TestHeaderMarshalling about the LC+LP <= 4
+		// constraint.
+		{Properties: Properties{4, 0, 3}, DictSize: 4096,
 			Size: 10},
 	}
 	for _, h := range tests {

@@ -109,6 +109,12 @@ func (h *Header) unmarshalBinary(data []byte) error {
 	if h.Properties, err = PropertiesForCode(data[0]); err != nil {
 		return err
 	}
+	// Enforce the LZMA spec constraint lc+lp <= 4 (as well as the
+	// individual ranges) on the read path. PropertiesForCode only rejects
+	// bytes > maxPropertyCode, which lets lc+lp > 4 slip through.
+	if err = h.Properties.verify(); err != nil {
+		return err
+	}
 
 	// dictionary capacity
 	h.DictSize = uint32LE(data[1:])
